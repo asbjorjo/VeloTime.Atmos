@@ -1,0 +1,117 @@
+name: Stable Release
+
+# Every push to main runs Publish without a prerelease label. Versionize releases only when
+# there is something to release (a prerelease to promote, or feat/fix/perf commits touching
+# src/Agent.Atmos); otherwise Publish succeeds without publishing. A published stable release
+# also moves the latest image tag, gets a GitHub release, and is merged back into development
+# (or, if that merge conflicts, proposed as a pull request into development).
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write   # Publish signs in to the VeloTime agent registry with GitHub OIDC
+
+jobs:
+  publish:
+    uses: ./.github/workflows/publish.yml
+
+  deploy-examples:
+    needs: publish
+    if: needs.publish.outputs.version != '' && needs.publish.outputs.commit != ''
+    uses: ./.github/workflows/deploy-examples.yml
+    with:
+      version: ${{ needs.publish.outputs.version }}
+      commit: ${{ needs.publish.outputs.commit }}
+    permissions:
+      contents: read
+      id-token: write
+
+  github-release:
+    needs: publish
+    if: needs.publish.outputs.version != '' && needs.publish.outputs.commit != ''
+    uses: ./.github/workflows/github-release.yml
+    with:
+      commit: ${{ needs.publish.outputs.commit }}
+    permissions:
+      contents: write
+
+  merge-back:
+    needs: publish
+    if: needs.publish.outputs.version != '' && needs.publish.outputs.commit != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '0'
+          ref: development
+
+      - name: Setup git
+        run: |
+          git config --local user.email "514378+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+      # Pushes made with GITHUB_TOKEN start no workflows, so this merge publishes no alpha.
+      - name: Merge main into development
+        id: merge
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+          COMMIT: ${{ needs.publish.outputs.commit }}
+        run: |
+          git fetch origin "$COMMIT"
+          if git merge --no-ff "$COMMIT" -m "chore: merge main into development after $VERSION" \
+            && git push origin HEAD:development; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort 2>/dev/null || true
+            echo "::warning::Could not merge $VERSION into development automatically; opening a pull request."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open merge-back pull request
+        if: steps.merge.outputs.merged == 'false'
+        uses: actions/github-script@v9
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+          COMMIT: ${{ needs.publish.outputs.commit }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const version = process.env.VERSION;
+            const sha = process.env.COMMIT;
+            const branch = `release/merge-back-${version}`;
+            try {
+              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha });
+            } catch (error) {
+              if (error.status !== 422) throw error;
+            }
+            const { data: open } = await github.rest.pulls.list({
+              owner, repo, state: 'open', head: `${owner}:${branch}`, base: 'development'
+            });
+            if (open.length > 0) {
+              core.notice(`Merge-back pull request already open: ${open[0].html_url}`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.create({
+              owner, repo, head: branch, base: 'development',
+              title: `chore: merge main into development after ${version}`,
+              body: [
+                `Stable release ${version} could not be merged back into \`development\` automatically.`,
+                '',
+                'Resolve the conflicts on this branch, keeping `development`\'s changes and `main`\'s',
+                'version and changelog, then merge with a merge commit (not squash).',
+                '',
+                'Pull requests opened by GitHub Actions start no CI runs; push to the branch or run CI manually.'
+              ].join('\n')
+            });
+            core.notice(`Opened merge-back pull request: ${pr.html_url}`);

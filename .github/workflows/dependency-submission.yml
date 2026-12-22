@@ -1,0 +1,40 @@
+name: Dependency Submission
+
+# Submits the NuGet dependency graph for main only. GitHub's automatic dependency
+# submission cannot read the private VeloTime.* feed (asbjorjo/VeloTime.X2#52), so it is replaced by this
+# workflow, which restores with the same credentials as CI before scanning.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: dependency-submission
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  submit-nuget:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      NuGetPackageSourceCredentials_github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Setup .NET 10.0
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Restore
+      run: dotnet restore tests/Agent.Atmos.Tests/Agent.Atmos.Tests.csproj
+
+    - name: Submit dependency graph
+      uses: advanced-security/component-detection-dependency-submission-action@v0.2.1
+      with:
+        detectorsCategories: NuGet
