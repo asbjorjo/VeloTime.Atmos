@@ -14,7 +14,8 @@ agent reads the sensors from `/sys`, which Docker shows every container read-onl
 ## Install
 
 1. In VeloTime **Admin > Timing installations**, create an installation for the agent at the facility, separate from
-   the timing agent's. Admin has no agent type for sensors yet: leave it unknown, and set `AGENT_TYPE=atmos` in `.env`.
+   the timing agent's. Admin has no agent type for sensors yet ([VeloTimer#545](https://github.com/asbjorjo/VeloTimer/issues/545)): leave it unknown,
+   and set `AGENT_TYPE=atmos` in `.env`.
 2. Under **Agent access**, issue an enrollment code and note the registry login under **Agent images**.
 3. On the Pi, with this folder copied over:
 
@@ -35,7 +36,8 @@ database. `AGENT_VERSION` must be `alpha` (or a version) until the first stable 
 
 - The agent's log has no `Sensor …` warnings.
 - The facility's current conditions in VeloTime show the sensor within a few minutes.
-- Admin may show the installation as idle although readings arrive, as readings do not count as activity yet.
+- Admin may show the installation as idle although readings arrive, as readings do not count as
+  activity yet ([VeloTimer#544](https://github.com/asbjorjo/VeloTimer/issues/544)).
 
 ## Operation
 
