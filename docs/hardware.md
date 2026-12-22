@@ -9,15 +9,31 @@ and optionally an SHT45. Any Raspberry Pi with a 64-bit OS works the same way (P
 ## Parts
 
 - CM4 (2 GB memory and 32 GB eMMC are plenty), IO board, 12 V supply, Ethernet.
-- BMP581 breakout. SHT45 breakout for humidity, chained to the first with a STEMMA QT cable.
-- STEMMA QT to female jumper cable, to reach the header.
-- With a radio bonnet on the header: a 2×20 stacking header or a GPIO splitter, so that the sensor pins stay reachable.
+- Sensors and cables, by Adafruit product number:
+
+  | Part | Number | |
+  | --- | --- | --- |
+  | BMP581 breakout, STEMMA QT | 6407 | Pressure and temperature |
+  | SHT45 breakout, STEMMA QT | 5665 | Optional, humidity |
+  | STEMMA QT cable, 400 mm | 5385 | Pi to the first sensor |
+  | STEMMA QT cable, 100 mm | 4210 | Only with the SHT45, from sensor to sensor |
+  | SparkFun Qwiic SHIM (SparkFun DEV-15794) | 4463 | With a bonnet on the header |
+  | STEMMA QT to female sockets, 150 mm | 4397 | Instead of the SHIM, with nothing else on the header |
+
 - A CR2032 battery for the IO board's clock, so that the time is right after a power cut without network.
 
 Keep the sensors on a cable away from the Pi, out of its warm air, and out of sun and draught. Heat from the Pi shows up
 directly as wrong air density.
 
 ## Wiring
+
+**With the RFM69HCW radio bonnet.** The bonnet has no STEMMA QT connector, and its socket is soldered on and covers every
+pin. A stacking header under it does not help, as its pins disappear into that socket. Use the Qwiic SHIM, a thin board
+that grips the first header pins without soldering: with the power off, press it onto the header with its square pin
+on pin 1, then the bonnet on top. Plug the 400 mm cable into the SHIM and the BMP581, and the 100 mm cable from the
+BMP581's other connector to the SHT45.
+
+**With nothing on the header.** Use the cable with female sockets instead of the SHIM:
 
 | STEMMA QT wire | Signal | Header pin |
 | --- | --- | --- |
@@ -26,7 +42,7 @@ directly as wrong air density.
 | Yellow | SCL | 5 (GPIO 3) |
 | Black | Ground | 9 |
 
-Use 3.3 V, never 5 V. The I²C bus is shared by address, so these fit together:
+Use 3.3 V, never 5 V. (The SHIM makes its own 3.3 V.) The I²C bus is shared by address, so these fit together:
 
 | Device | Address |
 | --- | --- |
