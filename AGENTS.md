@@ -43,8 +43,7 @@ Development branch: `development`. Solution: `VeloTime.Atmos.slnx`.
 - Manage package versions centrally in `Directory.Packages.props`. Follow the existing
   C# conventions: `net10.0`, nullable annotations, dependency injection, options and
   hosting patterns.
-- The Aspire AppHost under `src/*.AppHost` is the local orchestration entry point. Use
-  the Aspire skills when modifying its resources or managing its lifecycle.
+- The Aspire AppHost under `src/*.AppHost` is the local orchestration entry point.
 - Keep credentials out of source control; use configuration, environment variables,
   user secrets or the dev container's secret store.
 - Make focused changes, preserve unrelated worktree changes, and update directly
@@ -108,5 +107,5 @@ Development branch: `development`. Solution: `VeloTime.Atmos.slnx`.
 
 - `deploy/docker-compose.yml` and `deploy/otel-collector.yaml` are copies from `agent/deploy/` in
   VeloTimer. Change them there.
-- The skills are copies of those shared by VeloTime.X2 and VeloTime.P3. In `agent-release`, `<HW>`
-  is `Atmos` here.
+- The skills `agent-release`, `velotime-agent-bump` and `dotnet-inspect` are copies of those shared
+  by VeloTime.X2 and VeloTime.P3. In `agent-release`, `<HW>` is `Atmos` here.
