@@ -1,0 +1,76 @@
+name: CI
+
+# Builds and tests the agent, then checks that its container image builds (without pushing it).
+# Runs on pull requests and pushes to main; pushes to development run it through Publish,
+# which calls this workflow and only releases when it passes.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'Directory.Packages.props'
+      - 'nuget.config'
+      - 'VeloTime.Atmos.slnx'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # A newer push to a pull request cancels its older run. Other runs, including calls from Publish, never cancel each other.
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NuGetPackageSourceCredentials_github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Setup .NET 10.0
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Cache NuGet packages
+      uses: actions/cache@v6
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'nuget.config') }}
+        restore-keys: nuget-${{ runner.os }}-
+
+    - name: Build
+      run: dotnet build VeloTime.Atmos.slnx --configuration Release
+
+    - name: Test
+      run: dotnet test tests/Agent.Atmos.Tests/Agent.Atmos.Tests.csproj --configuration Release --no-build --logger "trx"
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v7
+      if: success() || failure()
+      with:
+        name: test-results
+        path: tests/*/TestResults/*.trx
+
+    # Same project and configuration as Publish, written to a local archive instead of GHCR.
+    - name: Build container image
+      run: |
+        dotnet publish src/Agent.Atmos/VeloTime.Agent.Atmos.csproj --configuration Release /t:PublishContainer \
+          "-p:ContainerArchiveOutputPath=$RUNNER_TEMP/agent-image.tar.gz"
