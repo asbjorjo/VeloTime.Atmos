@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
@@ -202,6 +203,26 @@ public sealed class TrackSensorTests : IDisposable
         _clock!.Advance(TimeSpan.FromMinutes(3));
         Assert.Equal(HealthStatus.Healthy, (await HealthAsync()).Status);
         _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(HealthStatus.Degraded, (await HealthAsync()).Status);
+    }
+
+    [Theory]
+    [InlineData("00:05:00", 14, 16)]
+    [InlineData("00:00:01", 0.4, 0.6)] // read every 10 seconds
+    [InlineData("01:00:00", 29, 31)] // read every 10 minutes
+    public async Task Health_follows_an_interval_changed_while_running(string interval, double healthyMinutes, double degradedMinutes)
+    {
+        _sysfs.AddBmp581();
+        Start();
+        var configuration = (IConfigurationRoot)_host!.Services.GetRequiredService<IConfiguration>();
+        configuration["Agent:AtmosphericSensor:Interval"] = interval;
+        configuration.Reload();
+        await ReadAsync();
+
+        _clock!.Advance(TimeSpan.FromMinutes(healthyMinutes));
+        Assert.Equal(HealthStatus.Healthy, (await HealthAsync()).Status);
+
+        _clock.Advance(TimeSpan.FromMinutes(degradedMinutes - healthyMinutes));
         Assert.Equal(HealthStatus.Degraded, (await HealthAsync()).Status);
     }
 }

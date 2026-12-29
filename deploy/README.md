@@ -14,8 +14,7 @@ agent reads the sensors from `/sys`, which Docker shows every container read-onl
 ## Install
 
 1. In VeloTime **Admin > Timing installations**, create an installation for the agent at the facility, separate from
-   the timing agent's. Admin has no agent type for sensors yet ([VeloTimer#545](https://github.com/asbjorjo/VeloTimer/issues/545)): leave it unknown,
-   and set `AGENT_TYPE=atmos` in `.env`.
+   the timing agent's, with the type **Atmospheric sensor**.
 2. Under **Agent access**, issue an enrollment code and note the registry login under **Agent images**.
 3. On the Pi, with this folder copied over:
 
@@ -30,14 +29,14 @@ agent reads the sensors from `/sys`, which Docker shows every container read-onl
    The agent reads nothing until a configuration has been saved.
 
 The code works once and for 48 hours, and only the first start needs it: the agent keeps its credential in the
-database. `AGENT_VERSION` must be `alpha` (or a version) until the first stable release; there is no `latest` image yet.
+database. `AGENT_VERSION` picks the image: `latest` (the default) follows stable releases, `alpha` the
+newest alpha, and a version such as `1.0.0` stays on that one.
 
 ## Is it working?
 
 - The agent's log has no `Sensor …` warnings.
 - The facility's current conditions in VeloTime show the sensor within a few minutes.
-- Admin may show the installation as idle although readings arrive, as readings do not count as
-  activity yet ([VeloTimer#544](https://github.com/asbjorjo/VeloTimer/issues/544)).
+- Admin shows the installation as online, or as idle between readings with an interval above 2 minutes.
 
 ## Operation
 
@@ -45,14 +44,7 @@ database. `AGENT_VERSION` must be `alpha` (or a version) until the first stable 
   off; then update with `docker compose pull && docker compose up -d`. It pulls with the login in
   `~/.docker/config.json`, which must exist, and has the Docker socket, which equals root on the Pi.
 - **Network down**: readings wait in the database and are sent later. VeloTime drops those more than a day old.
-- **Reading interval**: 1 minute. For another one, add a `docker-compose.override.yml`:
-
-  ```yaml
-  services:
-    agent:
-      environment:
-        Agent__AtmosphericSensor__Interval: "00:05:00"
-  ```
+- **Reading interval**: 1 minute. Change **Sensor interval** on the Configuration tab.
 
 - **Telemetry**: off by default. Set `COMPOSE_PROFILES=telemetry` and `OTLP_EXPORT_ENDPOINT` in `.env`.
 - **Start over**: `docker compose down -v` deletes the database with its credential and unsent readings; the agent then

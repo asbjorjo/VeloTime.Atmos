@@ -43,8 +43,8 @@ Set on the installation's **Configuration** tab in Admin, section `atmos`:
 
 A new agent waits until an administrator has saved a configuration, even if the defaults fit.
 
-The reading interval is not in Admin yet ([VeloTimer#543](https://github.com/asbjorjo/VeloTimer/issues/543)); set `Agent__AtmosphericSensor__Interval` (e.g. `00:05:00`, at least
-10 seconds) as an environment variable to change it.
+The reading interval is **Sensor interval** in the `agent` section: 1 minute by default, 10 seconds to 10 minutes. A
+change applies without a restart.
 
 ## Development
 

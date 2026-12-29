@@ -22,7 +22,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <!-- Versioned in Directory.Packages.props. Versionize only counts commits that touch src/Agent.Atmos,
          so a library bump must also change something here to publish a new agent release.
-         Current library: 2.10.0-alpha.2 (first with IAtmosphericSensor). -->
+         Current library: 2.11.0. -->
     <PackageReference Include="VeloTime.Agent" />
   </ItemGroup>
 
