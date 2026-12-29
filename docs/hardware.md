@@ -3,8 +3,7 @@
 What the agent was designed for: a Compute Module 4 on the Compute Module 4 IO Board, with an Adafruit BMP581 (6407)
 and optionally an SHT45. Any Raspberry Pi with a 64-bit OS works the same way (Pi 3 and newer).
 
-> Not yet tried on real hardware. The driver names, overlays and units come from the Raspberry Pi kernel source
-> (6.12 and 6.18). Correct this page after the first installation.
+The first installation, in December 2026, reads both sensors on a CM4 with 64-bit Raspberry Pi OS Lite.
 
 ## Parts
 
@@ -54,7 +53,7 @@ The radio itself uses SPI and other pins, and belongs to whatever program uses i
 
 ## Operating system
 
-1. Write Raspberry Pi OS Lite (64-bit) to the eMMC with Raspberry Pi's `rpiboot` tool and Imager: fit the IO board's
+1. Write Raspberry Pi OS Lite (64-bit; the images do not run on the 32-bit one) to the eMMC with Raspberry Pi's `rpiboot` tool and Imager: fit the IO board's
    "disable eMMC boot" jumper, connect its micro USB port to a computer, then remove the jumper again.
 2. Add to `/boot/firmware/config.txt`, and restart:
 
@@ -80,7 +79,8 @@ timedatectl                               # System clock synchronized: yes
 ```
 
 If a chip is missing, look at `dmesg | grep -iE 'bmp|sht|i2c'`, then the wiring and the address
-(`sudo apt install i2c-tools`, `i2cdetect -y 1`; a chip its driver has taken shows as `UU`).
+(`sudo apt install i2c-tools`, `sudo modprobe i2c-dev`, `sudo i2cdetect -y 1`): `UU` is a chip its driver has taken, its
+address a chip that answers but has no driver (check the overlay), and `--` one that does not answer (check the wiring).
 
 The pressure is what the chip measures at the track, not the sea level pressure weather services give. At 100 m above
 sea level it is about 12 hPa (1 200 Pa) lower.
