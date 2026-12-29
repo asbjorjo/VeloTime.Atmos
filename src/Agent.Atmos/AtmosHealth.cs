@@ -5,9 +5,12 @@ using VeloTime.Agent.Atmosphere;
 namespace VeloTime.Agent.Atmos;
 
 /// <summary>Degraded while a chip has a problem, or while no reading has been made for three intervals.</summary>
-public sealed class AtmosHealth(IOptions<AtmosphericSensorOptions> options, TimeProvider clock) : IHealthCheck
+public sealed class AtmosHealth(IOptionsMonitor<AtmosphericSensorOptions> options, TimeProvider clock) : IHealthCheck
 {
     private sealed record State(DateTime? LastReading, IReadOnlyDictionary<string, string> Problems);
+
+    // The library keeps to these limits, whatever interval is set.
+    private static readonly TimeSpan MinimumInterval = TimeSpan.FromSeconds(10), MaximumInterval = TimeSpan.FromMinutes(10);
 
     private volatile State _state = new(null, new Dictionary<string, string>());
 
@@ -27,7 +30,11 @@ public sealed class AtmosHealth(IOptions<AtmosphericSensorOptions> options, Time
                 string.Join(" ", state.Problems.Select(problem => $"{problem.Key}: {problem.Value}.")), data: data));
         if (state.LastReading is not { } reading)
             return Task.FromResult(HealthCheckResult.Degraded("No reading yet; the agent waits for its configuration from Admin.", data: data));
-        return Task.FromResult(clock.GetUtcNow().UtcDateTime - reading > 3 * options.Value.Interval
+        // The interval can change in Admin while the agent runs.
+        var interval = options.CurrentValue.Interval;
+        if (interval < MinimumInterval) interval = MinimumInterval;
+        if (interval > MaximumInterval) interval = MaximumInterval;
+        return Task.FromResult(clock.GetUtcNow().UtcDateTime - reading > 3 * interval
             ? HealthCheckResult.Degraded("The sensors have not been read lately.", data: data)
             : HealthCheckResult.Healthy("The sensors are read.", data));
     }
