@@ -1,4 +1,7 @@
 Changelog
+<a name="1.0.0"></a>
+## [1.0.0](https://www.github.com/asbjorjo/VeloTime.Atmos/releases/tag/v1.0.0) (2026-12-29)
+
 <a name="1.0.0-alpha.1"></a>
 ## [1.0.0-alpha.1](https://www.github.com/asbjorjo/VeloTime.Atmos/releases/tag/v1.0.0-alpha.1) (2026-12-29)
 
