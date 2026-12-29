@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Agent.Atmos/VeloTime.Agent.Atmos.csproj" />
+    <Project Path="src/VeloTime.Atmos.AppHost/VeloTime.Atmos.AppHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Agent.Atmos.Tests/Agent.Atmos.Tests.csproj" />
+  </Folder>
+</Solution>

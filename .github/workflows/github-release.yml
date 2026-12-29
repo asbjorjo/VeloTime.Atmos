@@ -1,0 +1,71 @@
+name: 'GitHub Release'
+
+# Stable Release calls this after each automatic stable publish from main. It also runs after
+# a manual Publish run, or on demand.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        description: Release commit to create the GitHub release from
+        required: true
+        type: string
+  workflow_run:
+    workflows: ['Publish']
+    types:
+      - completed
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      inputs.commit != '' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '0'
+          ref: ${{ inputs.commit || '' }}
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Setup git
+        run: |
+          git config --local user.email "514378+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+      - name: Get changelog
+        run: |
+          set -e
+          PREAMBLE="# What's changed?"
+          if ! CHANGELOG=$(dotnet versionize --proj-name VeloTime.Agent.Atmos changelog 2>&1); then
+            echo "::error ::$CHANGELOG"
+            exit 1
+          fi
+          {
+            echo "CHANGELOG<<EOF"
+            printf "%s\n\n" "$PREAMBLE"
+            echo "$CHANGELOG"
+            echo "EOF"
+          } >> $GITHUB_ENV
+
+      - name: Get latest tag
+        run: echo "VERSION_TAG=$(git describe --tags --match 'v[0-9]*' --exclude='*-alpha*' --abbrev=0)" >> $GITHUB_ENV
+
+      - name: Create a Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.VERSION_TAG }}
+          prerelease: ${{ contains(env.VERSION_TAG, '-') }}
+          body: ${{ env.CHANGELOG }}

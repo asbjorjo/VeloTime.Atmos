@@ -1,0 +1,242 @@
+name: 'Publish'
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Prerelease tag (optional)
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      prerelease:
+        description: Prerelease tag (optional)
+        required: false
+        type: string
+        default: ''
+    outputs:
+      version:
+        description: Published Atmos agent version
+        value: ${{ jobs.publish-new-version.outputs.version }}
+      commit:
+        description: Published commit
+        value: ${{ jobs.publish-new-version.outputs.commit }}
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write   # GitHub OIDC token for the VeloTime agent registry sign-in
+
+jobs:
+  # Nothing is versioned, tagged or pushed unless the build, tests and container image pass.
+  test:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: read
+
+  publish-new-version:
+    needs: test
+    runs-on: ubuntu-latest
+    # The agent registry's Azure identity trusts only this environment, which is limited to the
+    # release branches. It holds AZURE_CLIENT_ID, AZURE_TENANT_ID and AGENT_IMAGE.
+    environment: agent-images
+    env:
+      NuGetPackageSourceCredentials_github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.published.outputs.version }}
+      commit: ${{ steps.published.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '0'
+          ref: ${{ github.ref }}
+
+      - name: Setup .NET 10.0
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Setup git
+        run: |
+          git config --local user.email "514378+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+      - name: Check release branch
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+          PUBLISH_REF: ${{ github.ref }}
+        run: |
+          # Stable releases come from main; alphas from development (or a manual run).
+          if [[ -z "$PRERELEASE" && "$PUBLISH_REF" != "refs/heads/main" ]]; then
+            echo "::error::Stable releases are published from main only, not $PUBLISH_REF. Pass a prerelease label or run Publish on main."
+            exit 1
+          fi
+
+      - name: Version Bump
+        id: bump
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          args=(--exit-insignificant-commits)
+          if [[ -n "$PRERELEASE" ]]; then
+            args+=(--pre-release "$PRERELEASE")
+          fi
+          # Versionize exits 1 when only insignificant commits (docs, chore, ...)
+          # landed since the last release. That means "nothing to release",
+          # not a failure, so skip the publish steps and succeed.
+          set +e
+          output=$(dotnet versionize --proj-name VeloTime.Agent.Atmos "${args[@]}" 2>&1)
+          status=$?
+          set -e
+          echo "$output"
+          if [[ $status -eq 0 ]]; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          elif grep -q "Version was not affected by commits since last release" <<< "$output"; then
+            echo "::notice::No significant commits since the last release; skipping publish."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$PRERELEASE" && "$output" =~ Semantic\ versioning\ conflict:\ the\ next\ version\ ([0-9]+\.[0-9]+\.[0-9]+)-([A-Za-z0-9]+)\.0\ would\ be\ lower\ than\ the\ current\ version\ ([0-9]+\.[0-9]+\.[0-9]+)\. \
+               && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[3]}" && "${BASH_REMATCH[2]}" == "$PRERELEASE" ]]; then
+            # After a stable release (e.g. 2.1.3), a prerelease run with no releasable commits
+            # makes versionize propose <stable>-<label>.0 and refuse it instead of reporting
+            # "not affected". That is the same "nothing to release".
+            echo "::notice::No significant commits since the last stable release; skipping publish."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          else
+            exit $status
+          fi
+
+      - name: Get Atmos agent version
+        if: steps.bump.outputs.released == 'true'
+        id: version
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          APP_VERSION=$(dotnet msbuild src/Agent.Atmos/VeloTime.Agent.Atmos.csproj -getProperty:Version)
+          if [[ -z "$APP_VERSION" ]]; then
+            echo "::error::Unable to read the Atmos agent version."
+            exit 1
+          fi
+          if [[ -n "$PRERELEASE" && "$APP_VERSION" != *-"$PRERELEASE".* ]]; then
+            echo "::error::Expected a '$PRERELEASE' prerelease, but Versionize produced '$APP_VERSION'. Refusing to publish."
+            exit 1
+          fi
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Image tags
+        if: steps.bump.outputs.released == 'true'
+        id: tags
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          # Besides the version tag, a prerelease moves the tag named after its label (e.g. alpha)
+          # and a stable release moves latest. Compose deployments with auto-updates follow these.
+          if [[ -n "$PRERELEASE" ]]; then
+            echo "tags=$APP_VERSION;$PRERELEASE" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$APP_VERSION;latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login to GitHub Container Registry
+        if: steps.bump.outputs.released == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push to GHCR
+        if: steps.bump.outputs.released == 'true'
+        env:
+          IMAGE_TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          dotnet publish src/Agent.Atmos/VeloTime.Agent.Atmos.csproj --configuration Release /t:PublishContainer \
+            -p ContainerRegistry=ghcr.io "-p:ContainerImageTags=\"$IMAGE_TAGS\""
+
+      - name: Check agent registry settings
+        if: steps.bump.outputs.released == 'true'
+        id: registry
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AGENT_IMAGE: ${{ vars.AGENT_IMAGE }}
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AGENT_IMAGE; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::The agent-images environment has no $name variable."
+              exit 1
+            fi
+          done
+          # AGENT_IMAGE is <registry>/<repository>, e.g. velotimeagents.azurecr.io/agents/velotime-agent-atmos.
+          if [[ "$AGENT_IMAGE" != */* ]]; then
+            echo "::error::AGENT_IMAGE must be <registry>/<repository>, not '$AGENT_IMAGE'."
+            exit 1
+          fi
+          echo "registry=${AGENT_IMAGE%%/*}" >> "$GITHUB_OUTPUT"
+          echo "repository=${AGENT_IMAGE#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to Azure (OIDC)
+        if: steps.bump.outputs.released == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true   # the identity has no subscription roles, only push on its image
+
+      - name: Login to the agent registry
+        if: steps.bump.outputs.released == 'true'
+        env:
+          REGISTRY: ${{ steps.registry.outputs.registry }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        run: |
+          # az acr login needs a control-plane role on the registry, which the push identity does
+          # not have, so exchange the Entra token for a registry refresh token directly.
+          aad_token=$(az account get-access-token --tenant "$AZURE_TENANT_ID" --query accessToken -o tsv)
+          echo "::add-mask::${aad_token}"
+          refresh_token=$(curl -fsS -X POST "https://${REGISTRY}/oauth2/exchange" \
+            --data-urlencode grant_type=access_token \
+            --data-urlencode service="${REGISTRY}" \
+            --data-urlencode tenant="${AZURE_TENANT_ID}" \
+            --data-urlencode access_token="${aad_token}" | jq -r .refresh_token)
+          if [[ -z "$refresh_token" || "$refresh_token" == "null" ]]; then
+            echo "::error::The agent registry did not return a refresh token."
+            exit 1
+          fi
+          echo "::add-mask::${refresh_token}"
+          echo "${refresh_token}" | docker login "${REGISTRY}" \
+            --username 00000000-0000-0000-0000-000000000000 --password-stdin
+
+      - name: Push to the agent registry
+        if: steps.bump.outputs.released == 'true'
+        env:
+          REGISTRY: ${{ steps.registry.outputs.registry }}
+          REPOSITORY: ${{ steps.registry.outputs.repository }}
+          IMAGE_TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          # Operators pull from here with their installation's pull-only login from VeloTime admin.
+          dotnet publish src/Agent.Atmos/VeloTime.Agent.Atmos.csproj --configuration Release /t:PublishContainer \
+            -p ContainerRegistry="$REGISTRY" -p ContainerRepository="$REPOSITORY" \
+            "-p:ContainerImageTags=\"$IMAGE_TAGS\""
+
+      - name: Push changes to GitHub
+        if: steps.bump.outputs.released == 'true'
+        env:
+          PUBLISH_REF: ${{ github.ref }}
+        run: git push --atomic origin "HEAD:$PUBLISH_REF" --tags
+
+      - name: Record published version and commit
+        if: steps.bump.outputs.released == 'true'
+        id: published
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

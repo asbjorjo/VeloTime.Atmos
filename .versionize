@@ -1,0 +1,31 @@
+{
+    "skipDirty": true,
+    "silent": false,
+    "projects": [
+        {
+            "name": "VeloTime.Agent.Atmos",
+            "path": "src/Agent.Atmos",
+            "tagTemplate": "v{version}",
+            "changelog": {
+                "header": "Changelog",
+                "sections": [
+                    {
+                        "type": "feat",
+                        "section": "✨ Features",
+                        "hidden": false
+                    },
+                    {
+                        "type": "fix",
+                        "section": "🐛 Bug Fixes",
+                        "hidden": false
+                    },
+                    {
+                        "type": "perf",
+                        "section": "🚀 Performance",
+                        "hidden": false
+                    }
+                ]
+            }
+        }
+    ]
+}

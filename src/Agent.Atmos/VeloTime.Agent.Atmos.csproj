@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPublishable>True</IsPublishable>
+    <EnableSdkContainerSupport>True</EnableSdkContainerSupport>
+    <ContainerBaseImage>mcr.microsoft.com/dotnet/aspnet:10.0</ContainerBaseImage>
+    <Version>1.0.0-alpha.1</Version>
+    <!-- One image for both: arm64 for a Raspberry Pi (CM4), x64 for other hosts. -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <ContainerRuntimeIdentifiers>linux-x64;linux-arm64</ContainerRuntimeIdentifiers>
+    <!-- GHCR repository. Publish also pushes the image to velotimeagents.azurecr.io/agents/velotime-agent-atmos, the VeloTime agent registry operators pull from. -->
+    <ContainerRepository>asbjorjo/velotime-agent-atmos</ContainerRepository>
+    <ContainerImageTags>$(Version)</ContainerImageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <!-- Versioned in Directory.Packages.props. Versionize only counts commits that touch src/Agent.Atmos,
+         so a library bump must also change something here to publish a new agent release.
+         Current library: 2.11.0. -->
+    <PackageReference Include="VeloTime.Agent" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Agent.Atmos.Tests" />
+  </ItemGroup>
+
+</Project>

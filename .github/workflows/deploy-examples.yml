@@ -1,0 +1,125 @@
+name: 'Deploy Examples'
+
+# Publishes deploy/ (Compose file, .env.example, collector config, README) as a .tar.gz and a .zip to
+# the agents' public deploy-examples container (velotime-infra terraform/agent-registry), so operators
+# can download them without access to this private repository. The container allows anonymous reads
+# of named files only. Each run moves the channel that follows its branch (latest from main, alpha from
+# development); a published release (version input) also gets a copy under its version.
+on:
+  push:
+    branches:
+      - main
+      - development
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/deploy-examples.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Also upload under this released version (e.g. one released before this workflow existed)
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      version:
+        description: Published agent version, also uploaded under its own name
+        required: false
+        type: string
+        default: ''
+      commit:
+        description: Commit to take deploy/ from (default the triggering ref)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write   # GitHub OIDC sign-in of the agent push identity
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # The push identity trusts only this environment (release branches). It holds AZURE_CLIENT_ID,
+    # AZURE_TENANT_ID and DEPLOY_EXAMPLES_URL (the agent_registry_examples_urls Terraform output).
+    environment: agent-images
+    concurrency:
+      group: deploy-examples-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check settings
+        id: settings
+        env:
+          DEPLOY_EXAMPLES_URL: ${{ vars.DEPLOY_EXAMPLES_URL }}
+          PUBLISH_REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -z "$DEPLOY_EXAMPLES_URL" ]]; then
+            echo "::warning::The agent-images environment has no DEPLOY_EXAMPLES_URL variable; deploy examples are not published."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$DEPLOY_EXAMPLES_URL" =~ ^https://[a-z0-9]+\.blob\.core\.windows\.net/[a-z0-9-]+$ ]]; then
+            echo "::error::DEPLOY_EXAMPLES_URL must be https://<account>.blob.core.windows.net/<container>, not '$DEPLOY_EXAMPLES_URL'."
+            exit 1
+          fi
+          if [[ -n "$VERSION" && ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid version '$VERSION'."
+            exit 1
+          fi
+          case "$PUBLISH_REF" in
+            refs/heads/main) channel=latest ;;
+            refs/heads/development) channel=alpha ;;
+            *) echo "::error::Deploy examples are published from main or development only, not $PUBLISH_REF."; exit 1 ;;
+          esac
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "name=${DEPLOY_EXAMPLES_URL##*/}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.settings.outputs.enabled == 'true'
+        with:
+          ref: ${{ inputs.commit || github.ref }}
+
+      - name: Build archives
+        if: steps.settings.outputs.enabled == 'true'
+        env:
+          NAME: ${{ steps.settings.outputs.name }}
+        run: |
+          # Committed files only, under one top-level folder named after the agent.
+          mkdir -p out
+          git archive --format=tar.gz --prefix="$NAME/" -o "out/$NAME-deploy.tar.gz" HEAD:deploy
+          git archive --format=zip --prefix="$NAME/" -o "out/$NAME-deploy.zip" HEAD:deploy
+          tar -tzf "out/$NAME-deploy.tar.gz"
+          unzip -l "out/$NAME-deploy.zip"
+
+      - name: Sign in to Azure (OIDC)
+        if: steps.settings.outputs.enabled == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true   # the identity has data roles only
+
+      - name: Upload
+        if: steps.settings.outputs.enabled == 'true'
+        env:
+          DEPLOY_EXAMPLES_URL: ${{ vars.DEPLOY_EXAMPLES_URL }}
+          NAME: ${{ steps.settings.outputs.name }}
+          CHANNEL: ${{ steps.settings.outputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          upload() { # <folder> <cache-control>
+            for ext in tar.gz zip; do
+              type=application/gzip; [[ "$ext" == zip ]] && type=application/zip
+              url="$DEPLOY_EXAMPLES_URL/$1/$NAME-deploy.$ext"
+              az storage blob upload --auth-mode login --blob-url "$url" --file "out/$NAME-deploy.$ext" \
+                --overwrite --content-type "$type" --content-cache-control "$2" --only-show-errors --output none
+              echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"
+            done
+          }
+          # A moving channel is cached briefly; a version never changes.
+          upload "$CHANNEL" "public, max-age=300"
+          if [[ -n "$VERSION" ]]; then
+            upload "$VERSION" "public, max-age=31536000, immutable"
+          fi
